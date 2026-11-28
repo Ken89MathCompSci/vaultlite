@@ -11,7 +11,23 @@ class DeliveryFailed(RuntimeError):
     """At least one message in the batch was not confirmed by Kafka."""
 
 
-def publish(producer: Producer, rows: list[dict], timeout_s: float = 10) -> None:
+PRODUCER_SETTINGS = {
+    "enable.idempotence": True,   # no duplicates from the producer's own retries
+    "acks": "all",                # wait for min.insync.replicas (2 in production)
+    "compression.type": "zstd",
+    "linger.ms": 5,               # small batching window; keeps latency low at 120 postings/s
+    # Give up on a message before publish() stops waiting, so every message has a final delivery
+    # report when flush() returns and none is left in flight to be sent again on the next attempt.
+    "message.timeout.ms": 10000,
+}
+FLUSH_TIMEOUT_S = 15
+
+
+def make_producer() -> Producer:
+    return Producer({**config.kafka_client_config(), **PRODUCER_SETTINGS})
+
+
+def publish(producer: Producer, rows: list[dict], timeout_s: float = FLUSH_TIMEOUT_S) -> None:
     """Produce rows and wait for every delivery report. Raises DeliveryFailed unless all were acked.
 
     flush() alone is not enough: it returns the number of messages still queued, and a message
@@ -33,7 +49,7 @@ def publish(producer: Producer, rows: list[dict], timeout_s: float = 10) -> None
 
 
 def run(poll_s: float = 0.5, limit: int = 100, max_backoff_s: float = 30) -> None:
-    producer = Producer({"bootstrap.servers": config.KAFKA_BOOTSTRAP, "enable.idempotence": True, "acks": "all"})
+    producer = make_producer()
     conn = db.connect()
     backoff = poll_s
     while True:

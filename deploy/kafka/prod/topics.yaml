@@ -1,0 +1,18 @@
+# Production topics. Must match config.POSTINGS_TOPIC and the local redpanda-init service in docker-compose.yml.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata:
+  name: ledger.postings.v1
+  labels: {strimzi.io/cluster: vaultlite-kafka}
+spec:
+  # Same count as local so behaviour matches. Partitions can be added later but never removed, and adding
+  # them remaps keys. Re-size from the load test once events are keyed by customer account (see README).
+  partitions: 6
+  replicas: 3
+  config:
+    min.insync.replicas: 2          # with acks=all: survive 1 broker loss with no acked data lost
+    cleanup.policy: delete          # an event log, not a compacted state table
+    retention.ms: 604800000         # 7 days: window for consumers to replay. Postgres stays the source of truth
+    max.message.bytes: 1048576      # 1 MiB; a posting batch is ~300 B, so this only stops runaway payloads
+    message.timestamp.type: CreateTime
+    unclean.leader.election.enable: false

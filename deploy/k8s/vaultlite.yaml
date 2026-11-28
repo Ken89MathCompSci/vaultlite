@@ -1,4 +1,6 @@
-# Minimal manifests. Assumes Secret `vaultlite-env` with DATABASE_URL, KAFKA_BOOTSTRAP.
+# Minimal manifests. Assumes Secret `vaultlite-env` with DATABASE_URL.
+# Kafka settings for relay/reconcile point at the Strimzi cluster in deploy/kafka/prod (same namespace):
+# TLS via the cluster CA secret, SCRAM credentials via each service's KafkaUser secret.
 # TODO(you): PodDisruptionBudget, NetworkPolicy, HPA, managed Postgres (RDS/Cloud SQL) instead of in-cluster.
 apiVersion: apps/v1
 kind: Deployment
@@ -45,6 +47,18 @@ spec:
           image: vaultlite:latest
           command: ["python", "-m", "vaultlite.relay"]
           envFrom: [{secretRef: {name: vaultlite-env}}]
+          env:
+            - {name: KAFKA_BOOTSTRAP, value: "vaultlite-kafka-kafka-bootstrap:9093"}
+            - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+            - {name: KAFKA_SASL_MECHANISM, value: SCRAM-SHA-512}
+            - {name: KAFKA_SASL_USERNAME, value: vaultlite-relay}
+            - name: KAFKA_SASL_PASSWORD
+              valueFrom: {secretKeyRef: {name: vaultlite-relay, key: password}}
+            - {name: KAFKA_SSL_CA_LOCATION, value: /etc/kafka-ca/ca.crt}
+          volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+      volumes:
+        - name: kafka-ca
+          secret: {secretName: vaultlite-kafka-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -59,5 +73,17 @@ spec:
         - name: reconcile
           image: vaultlite:latest
           command: ["python", "-m", "vaultlite.consumers.reconcile"]
-          env: [{name: API_URL, value: "http://vaultlite-api"}]
           envFrom: [{secretRef: {name: vaultlite-env}}]
+          env:
+            - {name: API_URL, value: "http://vaultlite-api"}
+            - {name: KAFKA_BOOTSTRAP, value: "vaultlite-kafka-kafka-bootstrap:9093"}
+            - {name: KAFKA_SECURITY_PROTOCOL, value: SASL_SSL}
+            - {name: KAFKA_SASL_MECHANISM, value: SCRAM-SHA-512}
+            - {name: KAFKA_SASL_USERNAME, value: vaultlite-reconcile}
+            - name: KAFKA_SASL_PASSWORD
+              valueFrom: {secretKeyRef: {name: vaultlite-reconcile, key: password}}
+            - {name: KAFKA_SSL_CA_LOCATION, value: /etc/kafka-ca/ca.crt}
+          volumeMounts: [{name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}]
+      volumes:
+        - name: kafka-ca
+          secret: {secretName: vaultlite-kafka-cluster-ca-cert, items: [{key: ca.crt, path: ca.crt}]}

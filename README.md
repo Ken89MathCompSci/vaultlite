@@ -243,6 +243,9 @@ Amounts are strings so consumers never parse them as floats. Delivery is at-leas
 | Replication factor | 1 (single broker) | 3, with `min.insync.replicas=2` and `acks=all` |
 | Consumer groups | `reconcile` | one per downstream system |
 
+Production manifests (Strimzi: 3-zone cluster, TLS, per-service SCRAM users and ACLs) are in
+[deploy/kafka/](deploy/kafka/README.md), which also explains how each number was chosen.
+
 The message key is the first account ID in sorted order, so events for one batch stay together on one partition, but
 there is **no per-account ordering** across batches. reconcile doesn't need order (sums commute), but a consumer that
 does must not assume it.

@@ -1,0 +1,32 @@
+# One Kafka identity per service, with only the ACLs it needs.
+# Strimzi creates a Secret with the same name as each KafkaUser; its `password` key is mounted by deploy/k8s/vaultlite.yaml.
+
+# relay: may only write to the postings topic.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaUser
+metadata:
+  name: vaultlite-relay
+  labels: {strimzi.io/cluster: vaultlite-kafka}
+spec:
+  authentication: {type: scram-sha-512}
+  authorization:
+    type: simple
+    acls:
+      - resource: {type: topic, name: ledger.postings.v1, patternType: literal}
+        operations: [Write, Describe]   # Write on the topic is enough for idempotent producers (Kafka >= 3.0)
+---
+# reconcile: may only read the postings topic, as consumer group `reconcile`.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaUser
+metadata:
+  name: vaultlite-reconcile
+  labels: {strimzi.io/cluster: vaultlite-kafka}
+spec:
+  authentication: {type: scram-sha-512}
+  authorization:
+    type: simple
+    acls:
+      - resource: {type: topic, name: ledger.postings.v1, patternType: literal}
+        operations: [Read, Describe]
+      - resource: {type: group, name: reconcile, patternType: literal}
+        operations: [Read]

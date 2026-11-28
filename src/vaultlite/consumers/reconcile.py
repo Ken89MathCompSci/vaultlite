@@ -30,10 +30,10 @@ class ShadowLedger:
                 for a in accts if core_balances.get(a, Decimal(0)) != self.balances.get(a, Decimal(0))}
 
 
-def run(api: str = "http://api:8000") -> None:
+def run(api: str = config.API_URL) -> None:
     from confluent_kafka import Consumer
 
-    c = Consumer({"bootstrap.servers": config.KAFKA_BOOTSTRAP, "group.id": "reconcile",
+    c = Consumer({**config.kafka_client_config(), "group.id": "reconcile",
                   "enable.auto.commit": False, "auto.offset.reset": "earliest"})
     c.subscribe([config.POSTINGS_TOPIC])
     shadow, n = ShadowLedger(), 0
