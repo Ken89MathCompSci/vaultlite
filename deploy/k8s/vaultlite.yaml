@@ -1,0 +1,63 @@
+# Minimal manifests. Assumes Secret `vaultlite-env` with DATABASE_URL, KAFKA_BOOTSTRAP.
+# TODO(you): PodDisruptionBudget, NetworkPolicy, HPA, managed Postgres (RDS/Cloud SQL) instead of in-cluster.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: vaultlite-api}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app: vaultlite-api}}
+  strategy: {rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  template:
+    metadata:
+      labels: {app: vaultlite-api}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8000", prometheus.io/path: /metrics}
+    spec:
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule,
+           labelSelector: {matchLabels: {app: vaultlite-api}}}
+      containers:
+        - name: api
+          image: vaultlite:latest
+          ports: [{containerPort: 8000}]
+          envFrom: [{secretRef: {name: vaultlite-env}}]
+          readinessProbe: {httpGet: {path: /readyz, port: 8000}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8000}, periodSeconds: 10}
+          resources: {requests: {cpu: 200m, memory: 256Mi}, limits: {memory: 512Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: vaultlite-api}
+spec:
+  selector: {app: vaultlite-api}
+  ports: [{port: 80, targetPort: 8000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: vaultlite-relay}
+spec:
+  replicas: 2            # safe: FOR UPDATE SKIP LOCKED
+  selector: {matchLabels: {app: vaultlite-relay}}
+  template:
+    metadata: {labels: {app: vaultlite-relay}}
+    spec:
+      containers:
+        - name: relay
+          image: vaultlite:latest
+          command: ["python", "-m", "vaultlite.relay"]
+          envFrom: [{secretRef: {name: vaultlite-env}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: vaultlite-reconcile}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: vaultlite-reconcile}}
+  template:
+    metadata: {labels: {app: vaultlite-reconcile}}
+    spec:
+      containers:
+        - name: reconcile
+          image: vaultlite:latest
+          command: ["python", "-m", "vaultlite.consumers.reconcile"]
+          env: [{name: API_URL, value: "http://vaultlite-api"}]
+          envFrom: [{secretRef: {name: vaultlite-env}}]
