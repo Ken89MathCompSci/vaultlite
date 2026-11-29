@@ -94,6 +94,49 @@ What the api guarantees:
 Known limits: the balance is an O(n) `SUM` over history (fixed by roadmap step 2), there is no connection pool and no
 authentication, and amounts with more than 4 decimal places can be rounded after the balance check.
 
+### Inside reconcile
+
+reconcile stands in for a **downstream client system** (reporting, fraud, a general ledger) that learns about money
+movements only from Kafka. Its job is to prove that **the event stream alone rebuilds the correct balances**. If its
+numbers match the core's, the outbox → relay → Kafka pipeline lost nothing and double-counted nothing. All the code is in
+[reconcile.py](src/vaultlite/consumers/reconcile.py).
+
+**`ShadowLedger`** keeps a second copy of the balances in memory:
+- `balances`: running balance per account. `seen`: every `batch_id` already applied.
+- `apply(event)` ignores an event whose `batch_id` is in `seen` and returns `False`. Otherwise it adds each posting
+  (credit +, debit −) and records the `batch_id`. This is what makes at-least-once delivery safe.
+- `drift(core_balances)` returns only the accounts whose balance differs from the core's, e.g. `{"S1": Decimal("2")}`.
+
+**`run()`** loops as consumer group `reconcile`, reading from the start of the topic, with automatic offset saving off:
+1. Poll for the next message (1 s timeout).
+2. Apply the event to the shadow ledger.
+3. Save the offset **after** applying. A crash in between means Kafka redelivers the message, and `seen` ignores the
+   second copy. Saving first could skip an event.
+4. Every 50 messages, call `GET {API_URL}/accounts/{id}/balance` for each account it knows, and print
+   `RECONCILE OK` or `RECONCILE DRIFT {...}`.
+
+Example: the relay crashes and sends the S1 deposit event twice.
+
+| Step | Event | `apply()` | Shadow S1 |
+|---|---|---|---|
+| 1 | batch `7f3c` (+100 S1) | applied | 100 |
+| 2 | batch `7f3c` again | ignored (already in `seen`) | 100 |
+| 50th message | core says S1 = 100 | n/a | `RECONCILE OK` |
+
+Had the relay **lost** the event instead, the core would say 100 and the shadow 0, giving
+`RECONCILE DRIFT {'S1': Decimal('100')}`.
+
+Known limits (together they mean `RECONCILE DRIFT` is **not yet a trustworthy alert**: it can fire with nothing wrong):
+
+| Problem | Effect | Fix |
+|---|---|---|
+| Balances live only in memory | After a restart it carries on from its saved offset with empty balances, so every check reports drift | Store balances and `seen` in a database, updated in the same transaction as the offset, or rebuild from the start of the topic on startup |
+| Compares against a moving target | The core's live balance is ahead of the shadow copy, so under load it reports drift that isn't real | Compare as of the last applied `batch_id`, or retry before alerting |
+| Ignores currency | Balances are per account only, mixing SGD and USD, while the balance endpoint returns SGD only | Key balances by `(account, asset)` and pass `asset` to the balance call |
+| `seen` grows forever | About 10M entries a day at target load | Store it with expiry, or keep a window matching Kafka's 7-day retention |
+| One HTTP call per account per check | With thousands of accounts the consumer falls behind | A bulk balances endpoint, or checking a sample of accounts |
+| Kafka errors are silently ignored | A broken consumer looks idle | Log errors; alert on `kafka_consumergroup_lag` in production |
+
 ### Why an outbox?
 
 Writing to Postgres and then to Kafka separately risks saving the payment but never publishing it, if the process dies
