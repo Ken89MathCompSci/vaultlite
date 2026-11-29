@@ -48,10 +48,33 @@ def publish(producer: Producer, rows: list[dict], timeout_s: float = FLUSH_TIMEO
         raise DeliveryFailed(f"{len(errors)} message(s) failed delivery; first error: {errors[0]}")
 
 
+def prune_outbox(conn, retention_s: float, batch_size: int = 5000, max_batches: int = 20) -> int:
+    """Delete *published* outbox rows older than retention_s. Unpublished rows are never touched.
+
+    Runs in small batches, each its own short transaction (the connection is autocommit), so it never holds
+    locks for long. SKIP LOCKED lets several relay replicas prune at once without blocking each other.
+    At most batch_size * max_batches rows per call; anything left is picked up on the next call.
+    """
+    total = 0
+    for _ in range(max_batches):
+        cur = conn.execute(
+            """DELETE FROM outbox WHERE id IN (
+                 SELECT id FROM outbox
+                 WHERE published_at IS NOT NULL AND published_at < now() - make_interval(secs => %s)
+                 LIMIT %s FOR UPDATE SKIP LOCKED)""",
+            (retention_s, batch_size),
+        )
+        total += cur.rowcount
+        if cur.rowcount < batch_size:
+            break
+    return total
+
+
 def run(poll_s: float = 0.5, limit: int = 100, max_backoff_s: float = 30) -> None:
     producer = make_producer()
     conn = db.connect()
     backoff = poll_s
+    last_prune = 0.0
     while True:
         try:
             with conn.transaction():
@@ -69,6 +92,11 @@ def run(poll_s: float = 0.5, limit: int = 100, max_backoff_s: float = 30) -> Non
             backoff = min(backoff * 2, max_backoff_s)
             continue
         backoff = poll_s
+        if time.monotonic() - last_prune >= config.OUTBOX_PRUNE_EVERY_S:
+            deleted = prune_outbox(conn, config.OUTBOX_RETENTION_S)
+            if deleted:
+                print(f"RELAY pruned {deleted} published outbox row(s)", flush=True)
+            last_prune = time.monotonic()
         if not rows:
             time.sleep(poll_s)
 

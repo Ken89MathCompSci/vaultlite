@@ -282,9 +282,12 @@ make up                      # postgres, redpanda, api, relay, reconcile
 curl -XPOST localhost:8000/accounts -H 'content-type: application/json' -d '{"id":"S1","product_id":"savings"}'
 make chaos                   # 200 concurrent duplicate postings -> exactly one applied
 make test                    # domain/contract/shadow-ledger unit tests (no infra needed)
+make load                    # 120 batches/s for 60 s: latency, outbox lag, event size, Kafka projection
 ```
 
-## Design decisions to defend in interview
+Load-test results and capacity estimates are recorded in [docs/architecture.md](docs/architecture.md#capacity).
+
+## Design decisions
 | Decision | Why | Trade-off |
 |---|---|---|
 | Idempotency key per batch, enforced under account row locks + UNIQUE backstop | Retries and duplicate delivery are the normal case in payments | Lock contention on hot accounts |

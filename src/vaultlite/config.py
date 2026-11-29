@@ -4,6 +4,10 @@ DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:vault@localhost:
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "localhost:9092")
 POSTINGS_TOPIC = "ledger.postings.v1"
 API_URL = os.getenv("API_URL", "http://api:8000")
+# Published outbox rows are deleted after this long. Matches Kafka retention (7 days): beyond that the
+# events are no longer replayable from Kafka either, and Postgres postings remain the system of record.
+OUTBOX_RETENTION_S = float(os.getenv("OUTBOX_RETENTION_HOURS", "168")) * 3600
+OUTBOX_PRUNE_EVERY_S = float(os.getenv("OUTBOX_PRUNE_EVERY_S", "60"))
 
 
 def kafka_client_config() -> dict:
